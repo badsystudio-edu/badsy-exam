@@ -504,6 +504,7 @@
           (aktif ? '<label class="field"><span>Pesan pribadi ke layar peserta</span><textarea class="textarea" data-msg style="min-height:70px" placeholder="Contoh: ' + esc(p.nama.split(' ')[0]) + ', mohon fokus ke layar ujian."></textarea></label><button class="btn btn-gold" data-a="warn">' + ic('notifications_active') + '<span>Kirim Peringatan</span></button>' +
             '<div class="row"><button class="btn btn-soft grow" data-a="ext">' + ic('more_time') + '<span>Tambah Waktu</span></button><button class="btn btn-soft grow" data-a="reset">' + ic('restart_alt') + '<span>Reset Login</span></button></div>' : '') +
           (dq ? '<button class="btn btn-forest" data-a="restore">' + ic('settings_backup_restore') + '<span>Batalkan Diskualifikasi</span></button>' : aktif ? '<button class="btn btn-danger" data-a="dq">' + ic('block') + '<span>Diskualifikasi Peserta</span></button>' : '') +
+          (!aktif ? '<button class="btn btn-gold" data-a="reopen">' + ic('lock_reset') + '<span>Buka Kembali Ujian</span></button>' : '') +
           (!aktif ? '<a class="btn btn-soft" href="#/hasil/' + encodeURIComponent(id) + '">' + ic('analytics') + '<span>Lihat Hasil & Jawaban</span></a>' : '') + '</div>' +
         '<h3 class="mt-24">Kronologi Pelanggaran (' + logs.length + ')</h3><div class="col mt-12" style="gap:6px">' +
           (logs.length ? logs.map(function (l) { return '<div class="inset row between" style="padding:10px 12px"><div class="row">' + ic(l.jenis === 'Pindah Tab' ? 'tab' : l.jenis === 'Keluar Fullscreen' ? 'fullscreen_exit' : 'visibility_off') + '<span><b>#' + l.ke + '</b> ' + esc(l.jenis) + '</span></div><span class="tiny muted">' + P.fmtJam(l.waktu) + ' • audio ' + esc(l.audio) + '</span></div>'; }).join('') : '<div class="inset small muted">Belum ada pelanggaran tercatat.</div>') + '</div>';
@@ -515,6 +516,23 @@
         if (a === 'dq') {
           const m = P.modal({ title: 'Diskualifikasi ' + p.nama + '?', size: 'sm', body: '<p class="small muted">Sesi peserta langsung dikunci & jawaban dikirim dengan status Diskualifikasi. Tindakan tercatat di audit log.</p><label class="field mt-12"><span>Alasan (wajib)</span><input class="input" data-al placeholder="Contoh: membuka catatan / bekerja sama"></label>',
             actions: [{ label: 'Batal' }, { label: 'Diskualifikasi', cls: 'btn-danger', icon: 'block', onClick: async function (close, body) { const al = $('[data-al]', body).value.trim(); if (!al) { P.toast('Isi alasan diskualifikasi.', 'warn'); return false; } const r = await P.ask('mon.dq', { h: h, alasan: al }); if (r) { close(); d.close(); tarik(true); } else return false; } }] });
+          return m;
+        }
+        if (a === 'reopen') {
+          const statusLama = p.status || (dq ? 'Diskualifikasi' : 'Selesai');
+          const m = P.modal({ title: 'Buka Kembali Ujian — ' + p.nama, size: 'sm',
+            body: '<p class="small muted">Status saat ini: <b>' + esc(statusLama) + '</b>. Gunakan bila peserta terkirim tidak sengaja, terkena pelanggaran karena gangguan, atau diskualifikasi keliru.</p>' +
+              '<label class="check mt-12"><input type="radio" name="ro" value="lanjut" checked> <span><b>Lanjutkan</b> — jawaban sebelumnya tetap ada</span></label>' +
+              '<div data-lj class="mt-8" style="margin-left:26px"><label class="field"><span>Sisa waktu minimal untuk peserta (menit)</span><span class="hint">Bila waktu ujian asli masih lebih lama, peserta mendapat waktu yang lebih lama itu.</span><input class="input" type="number" min="1" max="240" value="15" data-mn></label>' +
+              '<label class="check mt-8"><input type="checkbox" data-rv checked> Reset hitungan pelanggaran ke 0 (log tetap tersimpan)</label></div>' +
+              '<label class="check mt-12"><input type="radio" name="ro" value="ulang"> <span><b>Ulang dari awal</b> — jawaban dihapus, durasi penuh</span></label>' +
+              '<label class="field mt-12"><span>Alasan (opsional, masuk audit log)</span><input class="input" data-al placeholder="Contoh: tombol Kirim tertekan tidak sengaja"></label>' +
+              '<p class="tiny muted mt-8">Nilai dan koreksi essay yang sudah ada dikosongkan dan akan dihitung ulang setelah peserta selesai lagi. Peserta harus <b>login ulang</b> atau menekan <b>Periksa Status</b> di layarnya.</p>',
+            actions: [{ label: 'Batal' }, { label: 'Buka Kembali', icon: 'lock_reset', cls: 'btn-forest', onClick: async function (close, body) {
+              const mode = $('input[name=ro]:checked', body).value;
+              const r = await P.ask('mon.reopen', { h: h, mode: mode, menit: +$('[data-mn]', body).value || 15, resetViol: $('[data-rv]', body).checked, alasan: $('[data-al]', body).value.trim() });
+              if (r) { close(); d.close(); tarik(true); } else return false; } }] });
+          P.on(m.body, 'change', 'input[name=ro]', function () { $('[data-lj]', m.body).style.opacity = $('input[name=ro]:checked', m.body).value === 'lanjut' ? '1' : '.4'; });
           return m;
         }
         if (a === 'restore') {

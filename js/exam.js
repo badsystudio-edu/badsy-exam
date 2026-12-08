@@ -152,6 +152,7 @@
           '<li>' + ic('tab') + '<span>Dilarang <b>berpindah tab/aplikasi</b>. Setiap pelanggaran memicu alarm, suara peringatan, dan tercatat di log pengawas.</span></li>' +
           '<li>' + ic('content_copy') + '<span>Salin-tempel, klik kanan, dan pintasan developer <b>dinonaktifkan</b>.</span></li>' +
           '<li>' + ic('cloud_done') + '<span>Jawaban <b>tersimpan otomatis</b> di perangkat (terenkripsi) & dikirim ke server berkala — aman walau koneksi putus.</span></li>' +
+          '<li>' + ic('task_alt') + '<span>Anda harus <b>menjawab semua soal</b>' + ((u.aturan || {}).wajib === false ? ' (disarankan)' : ' — ujian tidak bisa diselesaikan bila masih ada soal kosong') + '. Tombol <b>Selesaikan Ujian</b> ' + ((u.aturan || {}).menit ? 'baru muncul pada <b>' + u.aturan.menit + ' menit terakhir</b>' : 'tersedia selama ujian') + ' — gunakan waktu untuk <b>memeriksa ulang jawaban</b> Anda.</span></li>' +
           '<li>' + ic('flag') + '<span>Tandai <b>Ragu-ragu</b> untuk soal yang ingin dicek ulang. Ujian terkirim otomatis saat waktu habis' + (u.batas > 0 ? ' atau setelah <b>' + u.batas + ' pelanggaran</b> (diskualifikasi)' : '') + '.</span></li>' +
           '<li>' + ic('volume_up') + '<span>Pastikan suara perangkat menyala atau headset terpasang.</span></li>' +
         '</ul>' +
@@ -185,12 +186,13 @@
     if (d.cmd === 'dq' || d.cmd === 'done') { P.Sesi.patch({ selesai: true }); return showResult(); }
     if (d.cmd === 'kicked') return kicked();
     await Vault.init(tp.h);
-    const lokal = await Vault.load();
+    let lokal = await Vault.load();
+    if (lokal && lokal.mulai && d.mulai && lokal.mulai !== d.mulai) { lokal = null; P.LS.del('vq:' + tp.h); }   // percobaan baru (dibuka ulang pengawas)
     S = {
       h: tp.h, ujian: d.ujian, siswa: d.siswa, soal: d.soal, idx: 0, ans: Object.assign({}, d.jawaban || {}, (lokal && lokal.ans) || {}),
       rev: (lokal && lokal.rev) || 0, sentRev: -1, viol: d.viol || 0, pendingV: P.LS.get('vq:' + tp.h) || [], deadline: d.deadline,
       suara: d.suara || { aktif: false, items: [] }, syncMs: Math.max(10, d.syncDetik || 20) * 1000, idleMs: (d.idleMenit || 3) * 60000,
-      lastInput: Date.now(), online: navigator.onLine, lastSync: 0, graceUntil: Date.now() + 2500, done: false, warned: {}, seenBc: P.LS.get('bc:' + tp.h) || ''
+      mulai: d.mulai, aturan: d.aturan || (d.ujian && d.ujian.aturan) || { wajib: true, menit: 5 }, lastInput: Date.now(), online: navigator.onLine, lastSync: 0, graceUntil: Date.now() + 2500, done: false, warned: {}, seenBc: P.LS.get('bc:' + tp.h) || ''
     };
     if (lokal && typeof lokal.idx === 'number' && lokal.idx < S.soal.length) S.idx = lokal.idx;
     if (S.rev === 0) S.rev = 1;
@@ -214,7 +216,7 @@
       '<header class="ex-top">' + topIdentity(u, me) +
         '<div class="timer" data-timer>' + ic('timer') + '<span class="t" data-t>--:--:--</span><span class="tiny" style="color:var(--gold-soft);letter-spacing:.06em">TERSISA</span></div>' +
         '<div class="row" style="gap:10px"><span class="save-pill" data-save><i class="d"></i><span class="tx">Tersimpan ke Lokal & Cloud</span></span>' +
-        '<button class="btn btn-finish btn-sm" data-finish>' + ic('exit_to_app') + '<span>Selesaikan Ujian</span></button></div>' +
+        '<button class="btn btn-finish btn-sm" data-finish style="display:none">' + ic('exit_to_app') + '<span>Selesaikan Ujian</span></button></div>' +
       '</header>' +
       '<div data-bc></div>' +
       '<div class="ex-grid"><section>' +
@@ -274,7 +276,7 @@
     h += '<div class="q-foot"><button class="btn btn-soft" data-prev ' + (S.idx === 0 ? 'disabled' : '') + '>' + ic('arrow_back') + '<span>Soal Sebelumnya</span></button>' +
       '<div class="row"><button class="btn btn-warn" data-ragu2>' + ic('flag') + '<span>Ragu-ragu</span></button>' +
       (S.idx < S.soal.length - 1 ? '<button class="btn btn-forest" data-next><span>Soal Berikutnya</span>' + ic('arrow_forward') + '</button>'
-        : '<button class="btn btn-gold" data-done>' + ic('task_alt') + '<span>Selesai & Periksa</span></button>') + '</div></div>';
+        : '<button class="btn btn-gold" data-done style="display:none">' + ic('task_alt') + '<span>Selesai & Periksa</span></button><span class="tiny muted" data-donenote>Tombol Selesai muncul pada ' + S.aturan.menit + ' menit terakhir. Periksa ulang jawaban Anda.</span>') + '</div></div>';
     box.innerHTML = h;
     box.querySelectorAll('[data-k]').forEach(function (b) { b.onclick = function () { pilih(b.dataset.k); }; });
     const ta = $('[data-essay]', box);
@@ -287,6 +289,7 @@
     const nx = $('[data-next]', box); if (nx) nx.onclick = function () { goto(S.idx + 1); };
     const dn = $('[data-done]', box); if (dn) dn.onclick = konfirmasiSelesai;
     $('[data-ragu2]', box).onclick = toggleRagu;
+    aturTombol();
     box.scrollIntoView({ block: 'nearest' });
   }
   function renderNav() {
@@ -329,17 +332,35 @@
   }
   function toggleRagu() { const q = cur(), a = jaw(q.id); S.ans[q.id] = Object.assign({}, a, { r: a.r ? 0 : 1 }); ubah(); renderSoal(); renderNav(); }
   function ubah() { S.rev++; S.lastInput = Date.now(); simpanLokal(); renderSave(); }
-  const simpanLokal = P.debounce(function () { if (S) Vault.save({ rev: S.rev, ans: S.ans, idx: S.idx }); }, 250);
+  const simpanLokal = P.debounce(function () { if (S) Vault.save({ rev: S.rev, ans: S.ans, idx: S.idx, mulai: S.mulai }); }, 250);
 
   // =============================================================== TIMER (berdasar jam server)
   function sisaDetik() { return Math.floor((S.deadline - P.serverNow()) / 1000); }
+  /** Tombol Selesai hanya tampil pada N menit terakhir (aturan dari server; 0 = selalu). */
+  function bolehSelesai() { const m = (S.aturan && S.aturan.menit) || 0; return !m || sisaDetik() <= m * 60; }
+  function aturTombol() {
+    if (!S || !S.v) return;
+    const ok = bolehSelesai();
+    const f = $('[data-finish]', S.v); if (f) f.style.display = ok ? '' : 'none';
+    const dn = $('[data-done]', S.v); if (dn) dn.style.display = ok ? '' : 'none';
+    const nt = $('[data-donenote]', S.v); if (nt) nt.style.display = ok ? 'none' : '';
+    if (S.finishShown === undefined) S.finishShown = ok;                       // sudah tampil sejak awal / setelah reload: tanpa pemberitahuan
+    else if (ok && !S.finishShown) {
+      S.finishShown = true;
+      if ([300, 600, 60].indexOf(S.aturan.menit * 60) === -1) { P.toast('Tombol Selesai kini tersedia. Koreksi ulang semua jawaban Anda sebelum mengirim.', 'warn', 7000); Suara.beep(660); }
+    }
+  }
   function tickTimer() {
     if (!S || S.done) return;
     const s = sisaDetik(), t = $('[data-t]', S.v), box = $('[data-timer]', S.v);
     t.textContent = P.fmtDur(s);
     box.classList.toggle('low', s <= 300);
+    aturTombol();
     [[600, '10 menit'], [300, '5 menit'], [60, '1 menit']].forEach(function (w) {
-      if (s <= w[0] && s > w[0] - 5 && !S.warned[w[0]]) { S.warned[w[0]] = 1; P.toast('Waktu tersisa ' + w[1] + '. Periksa kembali jawaban Anda.', 'warn', 6000); Suara.beep(660); }
+      if (s <= w[0] && s > w[0] - 5 && !S.warned[w[0]]) {
+        S.warned[w[0]] = 1;
+        P.toast('Waktu tersisa ' + w[1] + '.' + (S.aturan && S.aturan.menit === w[0] / 60 ? ' Tombol Selesai kini tersedia — koreksi ulang semua jawaban Anda sebelum mengirim.' : ' Periksa kembali jawaban Anda.'), 'warn', 7000); Suara.beep(660);
+      }
     });
     if (s <= 0 && !S.submitting) kirim('waktu');
   }
@@ -433,7 +454,7 @@
     window.addEventListener('beforeunload', function (e) {
       if (!S || S.done) return;
       S.unloading = true; setTimeout(function () { if (S) S.unloading = false; }, 1500);   // muat ulang bukan pelanggaran
-      Vault.save({ rev: S.rev, ans: S.ans, idx: S.idx });
+      Vault.save({ rev: S.rev, ans: S.ans, idx: S.idx, mulai: S.mulai });
       e.preventDefault(); e.returnValue = '';
     }, o);
     window.addEventListener('online', function () { S.online = true; renderSave(); sync('online'); }, o);
@@ -498,24 +519,47 @@
   // =============================================================== SELESAI / KIRIM
   function konfirmasiSelesai() {
     const ta = $('[data-essay]', S.v); if (ta) setJawab(ta.value, true);
-    let kosong = 0, ragu = 0; S.soal.forEach(function (q) { if (!terisi(q.id)) kosong++; if (jaw(q.id).r) ragu++; });
-    P.modal({ title: 'Selesaikan Ujian?', size: 'sm', body:
-      '<div class="grid-2"><div class="inset" style="text-align:center"><div class="label">Belum Dijawab</div><b style="font:700 26px var(--f-head);color:' + (kosong ? 'var(--err)' : 'var(--ok)') + '">' + kosong + '</b></div>' +
-      '<div class="inset" style="text-align:center"><div class="label">Ragu-ragu</div><b style="font:700 26px var(--f-head);color:var(--warn)">' + ragu + '</b></div></div>' +
-      '<p class="muted mt-12">Setelah dikirim, jawaban tidak dapat diubah lagi.</p>',
-      actions: [{ label: 'Periksa Lagi', cls: 'btn-soft' }, { label: 'Kirim Jawaban', icon: 'send', cls: 'btn-gold', onClick: function (close) { close(); kirim('manual'); } }] });
+    if (!bolehSelesai()) { P.toast('Tombol Selesai baru dapat dipakai pada ' + S.aturan.menit + ' menit terakhir. Gunakan waktu untuk memeriksa kembali jawaban.', 'warn', 6000); return; }
+    const kosong = [], ragu = [];
+    S.soal.forEach(function (q, i) { if (!terisi(q.id)) kosong.push(i); if (jaw(q.id).r) ragu.push(i); });
+    const chips = function (arr) { return arr.slice(0, 40).map(function (i) { return '<span class="badge b-mute">' + (i + 1) + '</span>'; }).join(' ') + (arr.length > 40 ? ' …' : ''); };
+    // Aturan: semua soal wajib dijawab → ujian tidak bisa diselesaikan
+    if (S.aturan.wajib && kosong.length) {
+      P.modal({ title: 'Belum Bisa Menyelesaikan Ujian', size: 'sm', body:
+        '<div class="inset" style="text-align:center"><div class="label">Soal Belum Dijawab</div><b style="font:700 30px var(--f-head);color:var(--err)">' + kosong.length + '</b></div>' +
+        '<p class="muted mt-12">Anda harus menjawab <b>semua soal</b> sebelum ujian dapat diselesaikan. Nomor soal yang masih kosong:</p>' +
+        '<div class="row wrap mt-8" style="gap:6px">' + chips(kosong) + '</div>',
+        actions: [{ label: 'Ke Soal No. ' + (kosong[0] + 1), icon: 'arrow_forward', cls: 'btn-gold', onClick: function (close) { close(); goto(kosong[0]); } }] });
+      return;
+    }
+    P.modal({ title: 'Koreksi Ulang Sebelum Mengirim', size: 'sm', body:
+      '<div class="row" style="align-items:flex-start;gap:12px;padding:14px;border-radius:14px;background:var(--warn-bg);color:var(--warn)">' + ic('info', 'fill') + '<div><b>Periksa kembali semua jawaban Anda.</b><p class="small mt-8" style="line-height:1.55">Setelah dikirim, jawaban <b>tidak dapat diubah</b> dan ujian tidak bisa dibuka kembali tanpa izin pengawas. Gunakan sisa waktu untuk memastikan setiap jawaban sudah benar.</p></div></div>' +
+      '<div class="grid-2 mt-12"><div class="inset" style="text-align:center"><div class="label">Belum Dijawab</div><b style="font:700 26px var(--f-head);color:' + (kosong.length ? 'var(--err)' : 'var(--ok)') + '">' + kosong.length + '</b></div>' +
+      '<div class="inset" style="text-align:center"><div class="label">Ragu-ragu</div><b style="font:700 26px var(--f-head);color:var(--warn)">' + ragu.length + '</b></div></div>' +
+      (ragu.length ? '<p class="small muted mt-12">Soal ditandai ragu-ragu — periksa lagi: </p><div class="row wrap mt-8" style="gap:6px">' + chips(ragu) + '</div>' : '') +
+      '<label class="check mt-16"><input type="checkbox" data-cek> Saya sudah memeriksa ulang semua jawaban saya.</label>',
+      actions: [{ label: 'Periksa Lagi', cls: 'btn-soft' }, { label: 'Kirim Jawaban', icon: 'send', cls: 'btn-gold', onClick: function (close, body) {
+        const c = body && body.querySelector ? body.querySelector('[data-cek]') : null;
+        if (!c || !c.checked) { P.toast('Centang pernyataan bahwa Anda sudah memeriksa ulang jawaban.', 'warn'); return false; }
+        close(); kirim('manual'); } }] });
   }
   async function kirim(alasan) {
     if (!S || S.submitting || S.done) return;
     S.submitting = true;
     const ta = $('[data-essay]', S.v); if (ta) { const q = cur(); S.ans[q.id] = Object.assign({}, jaw(q.id), { v: ta.value }); }
-    await Vault.save({ rev: S.rev, ans: S.ans, idx: S.idx });
+    await Vault.save({ rev: S.rev, ans: S.ans, idx: S.idx, mulai: S.mulai });
     tampilKunci(alasan === 'waktu' ? 'Waktu habis' : alasan === 'pelanggaran' ? 'Batas pelanggaran tercapai' : 'Mengirim jawaban', 'Lembar jawaban sedang dikirim ke server. Jangan tutup halaman ini.');
     const json = JSON.stringify(S.ans), gz = await gzip64(json);
     for (let i = 0; i < 200; i++) {
       if (S.pendingV.length) { S.submitting = false; await sync('sebelum-kirim'); S.submitting = true; if (S.done) return; }
       const r = await P.api('exam.submit', gz ? { a: gz, z: 1, alasan: alasan } : { a: json, alasan: alasan }, { timeout: 45000 });
       if (r.success) { selesai(r.data.status === 'Diskualifikasi', r.data); return; }
+      if (r.code === 'RULE' && alasan === 'manual') {
+        const kn = document.querySelector('.lock-ovl'); if (kn) kn.remove();
+        S.submitting = false; P.toast(r.message, 'warn', 8000);
+        if (r.rule === 'kosong' && r.kosong && r.kosong.length) goto(r.kosong[0] - 1);
+        return;
+      }
       if (r.code === 'AUTH') { tampilKunci('Sesi berakhir', 'Hubungi pengawas. Jawaban Anda tersimpan aman di perangkat ini.', true); return; }
       const msg = $('[data-kunci-sub]'); if (msg) msg.textContent = (r.code === 'NET' ? 'Koneksi terputus' : r.message) + ' — mencoba lagi otomatis… (percobaan ' + (i + 1) + ')';
       await new Promise(function (res) { setTimeout(res, Math.min(15000, 3000 + i * 1000)); });
@@ -552,6 +596,10 @@
     const r = await P.api('exam.result', {});
     if (!r.success) { root.innerHTML = '<div class="result-wrap"><div class="res-card" style="text-align:center"><h2>Hasil belum dapat dimuat</h2><p class="muted mt-8">' + esc(r.message) + '</p><div class="row mt-16" style="justify-content:center"><button class="btn btn-soft" onclick="location.reload()">Muat ulang</button><button class="btn btn-forest" data-out>Keluar</button></div></div></div>'; $('[data-out]').onclick = App.logout; return; }
     const d = r.data;
+    // pengawas membuka kembali ujian → keluar dari layar hasil, kembali ke alur masuk ruang ujian
+    if (['Selesai', 'Menunggu Koreksi Essay', 'Diskualifikasi', 'Tidak Mengerjakan'].indexOf(d.status) === -1) {
+      P.Sesi.patch({ selesai: false }); P.toast('Pengawas membuka kembali ujian Anda. Silakan lanjutkan.', 'ok', 5000); return Exam.resume();
+    }
     S = null;
     document.title = 'Hasil Ujian — ' + d.ujian.nama;
     if (d.status === 'Diskualifikasi') return renderDq(d);
@@ -573,10 +621,11 @@
           '<div class="row between small mt-12"><span class="label">Pelanggaran Tercatat</span><b>' + d.viol + (d.batas > 0 ? ' / ' + d.batas : '') + '</b></div></div>' +
         '<div class="row mt-24" style="justify-content:center;flex-wrap:wrap">' +
           (d.status === 'Selesai' ? '<button class="btn btn-gold" data-pdf>' + ic('download') + '<span>Unduh Kartu Hasil (PDF)</span></button>' : '') +
-          '<button class="btn btn-forest" data-out>' + ic('logout') + '<span>Keluar Sesi</span></button></div>' +
+          '<button class="btn btn-soft" data-cek>' + ic('refresh') + '<span>Periksa Status</span></button><button class="btn btn-forest" data-out>' + ic('logout') + '<span>Keluar Sesi</span></button></div>' +
       '</div><p class="tiny muted" style="text-align:center">Dilindungi oleh Badsy Exam Multi-Layer Integrity Shield</p></div>');
     root.appendChild(v);
     $('[data-out]', v).onclick = App.logout;
+    $('[data-cek]', v).onclick = function () { P.busy(this, function () { return showResult(); }, 'Memeriksa…'); };
     const pdf = $('[data-pdf]', v); if (pdf) pdf.onclick = function () { P.busy(pdf, async function () { await App.loadModule('pdf'); await window.PDFKit.kartuHasil(Object.assign({}, d, { appUrl: appUrl() })); }, 'Menyiapkan PDF…'); };
   }
   function cell(k, v, s) { return '<div class="res-cell"><div class="label">' + k + '</div><div class="trunc" style="font:700 15px var(--f-head);margin-top:4px">' + esc(v) + '</div><div class="small muted">' + esc(s) + '</div></div>'; }
@@ -605,10 +654,11 @@
           : '<div class="inset small muted">Diskualifikasi oleh pengawas.</div>') + '</div></div>' +
       '<div class="row mt-16" style="align-items:flex-start;gap:12px;padding:16px;border-radius:16px;background:var(--warn-bg);color:var(--warn)">' + ic('info', 'fill') + '<div><b class="tiny" style="letter-spacing:.06em">INSTRUKSI &amp; REGULASI AKADEMIK</b><p class="small mt-8" style="line-height:1.6">Berkas ujian ini masuk kategori <b>"Tinjauan Etik / Diskualifikasi"</b>. Bila kejadian dipicu malfungsi perangkat atau kendala teknis, segera <b>angkat tangan dan lapor kepada pengawas</b> sebelum meninggalkan meja ujian.</p></div></div>' +
       '<div class="row mt-24 between wrap"><button class="btn btn-gold" data-ba>' + ic('download_for_offline') + '<span>Unduh Berita Acara Insiden (PDF)</span></button>' +
-        '<div class="row"><button class="btn btn-soft" data-call>' + ic('support_agent') + '<span>Panggil Pengawas</span></button><button class="btn btn-forest" data-out>' + ic('logout') + '<span>Keluar Sesi</span></button></div></div>' +
+        '<div class="row"><button class="btn btn-soft" data-cek>' + ic('refresh') + '<span>Periksa Status</span></button><button class="btn btn-soft" data-call>' + ic('support_agent') + '<span>Panggil Pengawas</span></button><button class="btn btn-forest" data-out>' + ic('logout') + '<span>Keluar Sesi</span></button></div></div>' +
       '</div><p class="tiny muted" style="text-align:center">Dilindungi oleh Badsy Exam Multi-Layer Integrity Shield • Log tersimpan di server akademik ' + esc(d.institusi) + '</p></div>');
     root.appendChild(v);
     $('[data-out]', v).onclick = App.logout;
+    $('[data-cek]', v).onclick = function () { P.busy(this, function () { return showResult(); }, 'Memeriksa…'); };
     $('[data-call]', v).onclick = function () { P.modal({ title: 'Panggil Pengawas', size: 'sm', body: '<p>Angkat tangan dan sampaikan kepada pengawas ruang <b>' + esc(d.ujian.ruang || '') + '</b>. Bila diskualifikasi terjadi karena kendala teknis, pengawas dapat memulihkan sesi Anda dari panel Live Monitoring.</p>', actions: [{ label: 'Mengerti', cls: 'btn-forest' }] }); };
     $('[data-ba]', v).onclick = function () { const b = this; P.busy(b, async function () { await App.loadModule('pdf'); await window.PDFKit.beritaAcara(d); }, 'Menyiapkan PDF…'); };
   }
